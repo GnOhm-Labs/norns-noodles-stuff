@@ -1,0 +1,12 @@
+# Norns / Noodles stuff
+
+Scripts, mods and presets for [monome norns](https://monome.org/docs/norns/) and
+[Noodles](https://github.com/GnOhm-Labs/noodles) (norns on Windows). Unofficial: not made or
+supported by monome.
+
+| Folder | What it is | Download |
+|---|---|---|
+| [electractrl](electractrl) | An Electra One mk2 as grid, arc, 16 knobs and X/Y pad | [1.0](https://github.com/GnOhm-Labs/norns-noodles-stuff/releases/tag/electractrl-1.0) |
+
+Found a problem? Open an issue here. Made by GnOhm-Labs together with Claude Code. GPL-3.0 unless a
+folder says otherwise.

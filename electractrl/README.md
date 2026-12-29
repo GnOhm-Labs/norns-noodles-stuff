@@ -11,15 +11,47 @@
 Works on a norns by itself, and with [Noodles](https://github.com/GnOhm-Labs/noodles) (norns on
 Windows). Tested on a mk2 only.
 
-## On a norns
-1. In the Electra One app, **Import project** and pick `noodles.epr`. In its **Lua** tab, replace
-   what is there with the contents of `noodles.lua`, save, and send it to the Electra.
-2. Copy the folders `electractrl` and `electratest` to `dust/code` on the norns.
-3. SYSTEM > MODS, turn on `electractrl`, and restart.
-4. Plug the Electra into the norns with USB. Or use 5-pin MIDI, **both ways** (in and out), and
-   then pick the port under SYSTEM > MODS > electractrl, "Electra on". On a norns shield the DIN
-   sockets show as **DIN (virtual)**. 5-pin MIDI is much slower
-   than USB, so busy grid and arc lights may lag.
+**The download holds two things for your norns: a mod and a script.**
+
+| Folder | What it is | How you use it |
+|---|---|---|
+| `electractrl` | the **mod**, which does the work | switch it on once under SYSTEM > MODS |
+| `electratest` | a **script**, to check that everything gets through | load it under SELECT, when you want to test |
+
+## Putting them on a norns
+1. Download `electractrl-1.0.zip` and unzip it.
+2. Turn the norns on and join it to the same Wi-Fi as your computer.
+3. Open its files:
+   - **Windows:** type `\\norns.local\dust\code` in the address bar of File Explorer
+   - **Mac:** in Finder, Go > Connect to Server, `smb://norns.local`, then open `dust/code`
+
+   The login is the norns' own (name `we`, password `sleep` unless you have changed it).
+4. Drag the folders `electractrl` (the mod) and `electratest` from the zip into `code`. The mod
+   must end up as `dust/code/electractrl/lib/mod.lua`.
+5. On the norns: **SYSTEM > MODS**, turn **E2** to `electractrl`, turn **E3** to the right to
+   switch it on, then **SYSTEM > RESTART**.
+
+A mod goes in the same place as your scripts, `dust/code`, each in its own folder:
+
+```
+dust/code/
+  awake/              a script
+  electratest/        the test script
+  electractrl/        the mod
+    lib/
+      mod.lua
+```
+
+A mod does not show up under SELECT: you switch it on once under SYSTEM > MODS, restart, and it
+stays active behind every script.
+
+## Setting up the Electra
+1. In the Electra One app, **Import project** and pick `noodles.epr` from the zip. In its **Lua**
+   tab, replace what is there with the contents of `noodles.lua`, save, and send it to the Electra.
+2. Plug the Electra into the norns with USB. Or use 5-pin MIDI, **both ways** (in and out), and
+   then pick the port: SYSTEM > MODS, select `electractrl`, press **K3**, and on the top line,
+   "Electra on", turn **E3**. On a norns shield the DIN sockets show as **DIN (virtual)**.
+   5-pin MIDI is much slower than USB, so busy grid and arc lights may lag.
 
 **5-pin MIDI: knobs work but the Electra stays dark?** Nothing is getting back to it. Check that
 the norns' MIDI out goes into the Electra's MIDI in, and that any minijack (TRS) MIDI setting or

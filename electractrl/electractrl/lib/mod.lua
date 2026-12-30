@@ -27,6 +27,10 @@
 -- Noodles' own while the on-screen arc is there, so the Electra, the window, the
 -- plugin and Rack agree
 --
+-- the SEQ page, channel 11: an 8 step sequencer, Noodles' own or on a norns by itself the
+-- one in lib/seq.lua. CC numbers are the sequencer's (sdl_bridge_seq_state). to the Electra its state; from it the same numbers as clicks,
+-- with 21-24, 27 and 28 as 63 (the one before) or 65. CC 30: the page is shown, or not
+--
 -- ring names: channel 14, CC number = ring 1-4, spelled like the pad names. they
 -- come from the script's electraarc_names(), returning four names, or from the
 -- list of known scripts below.
@@ -65,6 +69,10 @@ local dot_end = { -1, -1, -1, -1 }         -- where its ring's lights pointed
 local turned_at, wandered_at = {}, {}      -- the last turn; lights moving by themselves
 local pad_at                               -- the last move of the X/Y pad or a CC knob
 
+local seq_page = false     -- the Electra shows SEQ
+local seq_told = {}
+local watcher, ticks = nil, 0    -- the metro that keeps the Electra up to date
+
 local function lately(at, seconds) return at and util.time() - at < seconds end
 local fresh = true                         -- the Electra may still show the last session
 
@@ -79,6 +87,7 @@ local function forget()
   for i = 0, RINGS - 1 do ring_sent[i] = -1 end
   for n = 1, 4 do ring_named[n] = nil end
   for cc = 51, 55 do lit_sent[cc] = nil end
+  seq_told = {}
 end
 
 clear()
@@ -480,20 +489,45 @@ local function send_dots(out)
   end
 end
 
+local own_seq            -- lib/seq.lua, loaded on a norns by itself
+
+-- the sequencer: what it says it is, and how to work it. nil: none (an older Noodles)
+local function sequencer()
+  if _norns.seq_get then return _norns.seq_get, _norns.seq_op end
+  if _norns.window_remote then return end
+  own_seq = own_seq or require 'electractrl/lib/seq'
+  return own_seq.get, own_seq.op
+end
+
+local function send_seq(out)
+  local get, op = sequencer()
+  if not get then return end
+  if seq_page then op(0, 1) end -- so the DAW's play starts it
+  if own_seq and ticks % 40 == 0 then own_seq.save() end
+  for cc, v in pairs(get()) do
+    -- the playing step only while it can be seen
+    if v ~= seq_told[cc] and (seq_page or cc ~= 26) then
+      seq_told[cc] = v
+      out:send({ 0xBA, cc, v })
+    end
+  end
+end
+
 -- the values change from the menu, the script and other controllers too: looked at ten
--- times a second. a script's end frees every metro (after the hook below, which forgets
+-- times a second (the sequencer twenty). a script's end frees every metro (after the hook below, which forgets
 -- ours: freeing it again later could take one the next script has), so it is made anew
-local watcher, ticks = nil, 0
 local flush
 local function watch()
   if watcher then return end
   watcher = metro.init(function()
     local out = output()
     if not out then return end
-    if ticks % 5 == 0 then
+    ticks = ticks + 1
+    if not fresh then send_seq(out) end
+    if ticks % 2 == 0 and not fresh then return end
+    if ticks % 10 == 1 then
       if standalone() then own_list() else read_list() end
     end
-    ticks = ticks + 1
     if fresh then -- clear what the Electra kept from last time
       fresh = false
       flush()
@@ -501,7 +535,7 @@ local function watch()
     send_knobs(out)
     send_dots(out)
     if standalone() then own_lit(out) end
-  end, 0.1)
+  end, 0.05)
   if watcher then watcher:start() end
 end
 
@@ -710,6 +744,20 @@ local function wire()
         push(data[2] - 24, data[3] > 0 and 1 or 0)
         return
       end
+      if status == 0xBA then
+        local cc, v = data[2], data[3]
+        local _, op = sequencer()
+        if cc == 30 then
+          seq_page = v > 0
+          if seq_page then seq_told = {} end
+        elseif op then
+          if (cc >= 21 and cc <= 24) or cc == 27 or cc == 28 then v = v - 64 end
+          -- turned on the Electra: it already shows this, do not echo it back late
+          if cc >= 1 and cc <= 8 then seq_told[40 + cc] = v end
+          op(cc, v)
+        end
+        return
+      end
       if status == 0xBC then
         local cc, v = data[2], data[3]
         if cc >= 1 and cc <= 16 then turn_knob(cc, v - 64)
@@ -770,7 +818,33 @@ local function wire()
     watcher = nil
     watch()
   end
+
+  -- and every clock, after that: the sequencer of its own starts again
+  if standalone() then
+    sequencer()
+    local cleanup = clock.cleanup
+    clock.cleanup = function(...)
+      cleanup(...)
+      own_seq.restart()
+    end
+  end
 end
+
+-- MIDI or Link start and stop reach the sequencer as well as the script
+local function follow_transport()
+  if not own_seq then return end
+  local begin, finish = clock.transport.start, clock.transport.stop
+  clock.transport.start = function(...)
+    own_seq.transport(true, seq_page)
+    if begin then return begin(...) end
+  end
+  clock.transport.stop = function(...)
+    own_seq.transport(false, seq_page)
+    if finish then return finish(...) end
+  end
+end
+
+mod.hook.register("script_post_init", "electractrl", follow_transport)
 
 -- SYSTEM > MODS > electractrl on a norns by itself: E2 picks a knob or an X/Y slot, E3
 -- gives it a parameter of the loaded script, K2 goes back

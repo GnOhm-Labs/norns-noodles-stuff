@@ -6,6 +6,8 @@
 -- arc: notes in on channel 15 (rings 1, 2) and 14 (rings 3, 4) light the rings,
 -- note = 64 for the second ring of the pair + LED; the middle four knobs (top row, 2-5) send their turns as
 -- CC 21-24 on channel 15, value 64 + steps
+--
+-- the SEQ page, channel 11: Noodles' 8-step sequencer (see the mod)
 
 local COLS, ROWS, CELL = 16, 8, 64
 local HIGH = 60        -- pad height: a little under square, to leave room below
@@ -51,8 +53,9 @@ end
 
 local function repaintAll()
     for y = 0, ROWS - 1 do rows[y]:repaint() end
-    for i = ROWS + 1, 37 do
-        if i < 25 or i > 32 then controls.get(i):repaint() end     -- 25-32 are bare encoders
+    for i = ROWS + 1, 53 do
+        -- 25-32 and 47-50 are bare encoders
+        if (i < 25 or i > 32) and (i < 47 or i > 50) and i ~= 52 then controls.get(i):repaint() end
     end
 end
 
@@ -695,13 +698,286 @@ local function spell(i, value)
     redrawFor(i <= 16 and i or 17)
 end
 
+-- the SEQ page: eight steps with a slider and an on button each, the settings under them.
+-- the middle encoders turn the steps (1-4 upper, 5-8 lower), the corner ones STEPS, RANGE,
+-- the step length and the scale
+local SEQ, SEQ_W = 11, 128
+local MODES = { [0] = "FWD", "BWD", "PING", "RND" }
+local DIVS = { [0] = "1/1", "1/2", "1/4", "1/8", "1/16", "1/32" }
+local NOTES = { [0] = "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }
+local SCALES = { [0] = "Chromatic", "Major", "Minor", "Harm min", "Melod min", "Dorian", "Phrygian",
+                 "Lydian", "Mixolyd", "Maj penta", "Min penta", "Blues" }
+local OUTS = { [0] = "Script", "MIDI 1", "MIDI 2", "MIDI 3", "MIDI 4" }
+local seq = { [20] = 0, [21] = 3, [22] = 0, [23] = 2, [24] = 0, [25] = 0, [26] = 0, [27] = 8, [28] = 1 }
+for i = 1, 8 do seq[i], seq[40 + i], seq[10 + i] = 36, 36, 1 end
+local heard = false      -- Noodles has told us about its sequencer
+local RAIL, LONG = 36, 224       -- the slider: its top and length
+local ONOFF = 318                -- the on button's top
+local SEQ_W = 128
+
+local column, spare = {}, {}
+local picker = controls.get(53)
+local picking = nil              -- the setting whose list is open
+local settings = controls.get(46)
+controls.get(52):setVisible(false)      -- not used
+
+local function seqSend(op, value) midi.sendControlChange(PORT_1, SEQ, op, value) end
+
+-- the sequencer's scales, as in seq_engine.h: bit n is n semitones above the root
+local MASKS = { [0] = 0xfff, 0xab5, 0x5ad, 0x9ad, 0xaad, 0x6ad, 0x5ab, 0xad5, 0x6b5, 0x295, 0x4a9, 0x4e9 }
+
+-- the note a step plays: the nearest of the scale, the lower one when two are as near
+local function snapped(v)
+    local lim, mask = 12 * seq[28], MASKS[seq[23]]
+    local semi = math.tointeger(math.max(-lim, math.min(lim, v - 36)))
+    for d = 0, 11 do
+        if mask >> (semi - d) % 12 & 1 == 1 and semi - d >= -lim then return 36 + semi - d end
+        if mask >> (semi + d) % 12 & 1 == 1 and semi + d <= lim then return 36 + semi + d end
+    end
+    return 36 + semi
+end
+
+local function setPitch(i, v)
+    local lim = 12 * seq[28]
+    v = math.tointeger(math.max(36 - lim, math.min(36 + lim, v)))
+    if v == seq[40 + i] then return end
+    seq[40 + i] = v
+    seqSend(i, v)
+    seq[i] = snapped(v)      -- drawn at once, not when Noodles answers
+    if not menu then column[i]:repaint() end
+end
+
+-- side by side. steps 1-4 are on the upper knobs 2-5, 5-8 on the lower 8-11
+for i = 1, 8 do
+    column[i] = controls.get(37 + i)
+    column[i]:setBounds({ (i - 1) * SEQ_W, 4, SEQ_W, 380 })
+    spare[i] = 0
+    local drag = nil
+    local cx = SEQ_W // 2
+    column[i]:setPaintCallback(function(control)
+        menuGone()
+        local mid = RAIL + LONG // 2
+        local semi = seq[i] - 36
+        local y = math.floor(mid - semi / (12 * seq[28]) * LONG / 2)
+        graphics.setColor(seq[26] == i and 0xFFB040 or 0x333336)
+        graphics.fillCircle(cx, 12, 8)
+        graphics.setColor(0x2B2B2F)
+        graphics.fillRect(cx - 5, RAIL, 10, LONG)
+        local used = i <= seq[27]
+        graphics.setColor(used and 0xFFB040 or 0x5A4020)
+        graphics.fillRect(cx - 5, math.min(y, mid), 10, math.abs(y - mid))
+        graphics.setColor(0x66666E)
+        graphics.fillRect(cx - 22, mid - 1, 44, 3)
+        graphics.setColor(used and 0x8A8A92 or 0x44444A)
+        graphics.fillRect(cx - 34, y - 9, 68, 18)
+        local note = 48 + seq[22] + semi
+        graphics.setColor(used and 0xFFFFFF or 0x66666E)
+        graphics.print(0, 270, (semi > 0 and "+" or "") .. semi, SEQ_W, CENTER)
+        graphics.setColor(0x8A8A92)
+        graphics.print(0, 292, NOTES[note % 12] .. (note // 12 - 1), SEQ_W, CENTER)
+        local on = seq[10 + i] == 1
+        graphics.setColor(on and (used and 0xF49500 or 0x5A4020) or 0x303030)
+        graphics.fillRect(14, ONOFF, SEQ_W - 28, 56)
+        graphics.setColor(on and 0x000000 or 0xFFFFFF)
+        graphics.print(0, ONOFF + 20, tostring(i), SEQ_W, CENTER)
+    end)
+    column[i]:setTouchCallback(function(control, event)
+        local function at()
+            local mid = RAIL + LONG // 2
+            return 36 + math.floor((mid - event.y) / (LONG / 2) * 12 * seq[28] + 0.5)
+        end
+        if picking then return end
+        if event.type == DOWN then
+            if menu then menu = nil; repaintAll() end
+            if event.y >= ONOFF - 4 then
+                seq[10 + i] = 1 - seq[10 + i]
+                seqSend(10 + i, 0)
+                control:repaint()
+            else
+                drag = event.id
+                setPitch(i, at())
+            end
+        elseif event.type == MOVE and event.id == drag then
+            setPitch(i, at())
+        elseif event.type == UP and event.id == drag then
+            drag = nil
+        end
+    end)
+    column[i]:setPotCallback(function(control, event)
+        local want = spare[i] + math.floor(event.delta) / 2     -- a semitone for two knob steps
+        local steps = want >= 0 and math.floor(want) or math.ceil(want)
+        spare[i] = want - steps
+        if steps ~= 0 then setPitch(i, seq[40 + i] + steps) end
+    end)
+end
+
+-- the settings, side by side under them. a touch opens the setting's list above.
+-- n choices, shown cols across; low: the value of the first one
+local function setting(name, op, n, cols, low, text)
+    return { name = name, op = op, n = n, cols = cols, low = low, text = text }
+end
+local STEPS = setting("STEPS", 27, 8, 4, 1, function(v) return tostring(v) end)
+local RANGE = setting("RANGE", 28, 3, 3, 1, function(v) return v .. " oct" end)
+local MODE = setting("MODE", 20, 4, 2, 0, function(v) return MODES[v] end)
+local LENGTH = setting("LENGTH", 21, 6, 3, 0, function(v) return DIVS[v] end)
+local ROOT = setting("ROOT", 22, 12, 4, 0, function(v) return NOTES[v] end)
+local SCALE = setting("SCALE", 23, 12, 3, 0, function(v) return SCALES[v] end)
+local TO = setting("TO", 24, 5, 3, 0, function(v) return OUTS[v] end)
+local RUN = { name = "", op = 25 }
+local RESET = { name = "", op = 26 }
+local BOXES = { STEPS, RANGE, MODE, LENGTH, ROOT, SCALE, TO, RUN, RESET }
+local BOX = 1024 // #BOXES
+
+local function repaintSides()
+    if not menu then settings:repaint() end
+end
+
+local function closeList()
+    if not picking then return end
+    picking = nil
+    picker:setVisible(false)
+    for i = 1, 8 do column[i]:setVisible(true) end
+    if not menu then
+        for i = 1, 8 do column[i]:repaint() end
+    end
+    repaintSides()
+end
+
+seqClose = closeList
+
+-- global, so that the editor's console can open one too
+function seqList(box)
+    picking = box
+    for i = 1, 8 do column[i]:setVisible(false) end
+    picker:setVisible(true)
+    picker:repaint()
+    repaintSides()
+end
+seqLists = { STEPS, RANGE, MODE, LENGTH, ROOT, SCALE, TO }
+
+settings:setBounds({ 0, 392, 1024, 86 })
+settings:setPaintCallback(function(control)
+    menuGone()
+    for k, b in ipairs(BOXES) do
+        local x = (k - 1) * BOX
+        local lit = picking == b or b == RUN and seq[25] == 1
+        graphics.setColor(lit and 0xF49500 or 0x303030)
+        graphics.fillRect(x + 3, 20, BOX - 6, 62)
+        local name, value = b.name, nil
+        if b == RUN then name, value = heard and "" or "waiting", seq[25] == 1 and "RUN" or "STOPPED"
+        elseif b == RESET then value = "RESET"
+        else value = b.text(seq[b.op]) end
+        graphics.setColor(0x8A8A92)
+        graphics.print(x, 0, name, BOX, CENTER)
+        graphics.setColor(lit and 0x000000 or 0xFFFFFF)
+        graphics.print(x, 43, value, BOX, CENTER)
+    end
+end)
+settings:setTouchCallback(function(control, event)
+    if event.type ~= DOWN then return end
+    if menu then menu = nil; repaintAll() end
+    local b = BOXES[math.floor(event.x // BOX) + 1]
+    if not b then return end
+    if b == RUN or b == RESET then seqSend(b.op, 0)
+    elseif picking == b then closeList()
+    else seqList(b) end
+end)
+
+-- the open list: a button for each choice, and CLOSE under them
+local LIST_W, LIST_TOP, LIST_HIGH = 1024, 36, 280
+picker:setBounds({ 0, 4, LIST_W, 380 })
+picker:setVisible(false)
+picker:setPaintCallback(function(control)
+    menuGone()
+    local b = picking
+    if not b then return end
+    graphics.setColor(0x000000)
+    graphics.fillRect(0, 0, LIST_W, 380)
+    graphics.setColor(0x8A8A92)
+    graphics.print(0, 10, b.name, LIST_W, CENTER)
+    local w, h = LIST_W // b.cols, LIST_HIGH // ((b.n + b.cols - 1) // b.cols)
+    for k = 0, b.n - 1 do
+        local v = b.low + k
+        local x, y = k % b.cols * w, LIST_TOP + k // b.cols * h
+        graphics.setColor(seq[b.op] == v and 0xF49500 or 0x303030)
+        graphics.fillRect(x + 5, y + 4, w - 10, h - 8)
+        graphics.setColor(seq[b.op] == v and 0x000000 or 0xFFFFFF)
+        graphics.print(x, y + h // 2 - 9, b.text(v), w, CENTER)
+    end
+    graphics.setColor(0x202024)
+    graphics.fillRect(5, 324, LIST_W - 10, 52)
+    graphics.setColor(0xFFFFFF)
+    graphics.print(0, 342, "CLOSE", LIST_W, CENTER)
+end)
+picker:setTouchCallback(function(control, event)
+    local b = picking
+    if event.type ~= DOWN or not b then return end
+    if event.y >= 320 then closeList() return end
+    if event.y < LIST_TOP then return end
+    local w, h = LIST_W // b.cols, LIST_HIGH // ((b.n + b.cols - 1) // b.cols)
+    local col, row = math.floor(event.x // w), math.floor((event.y - LIST_TOP) // h)
+    local k = row * b.cols + col
+    if col >= b.cols or k < 0 or k >= b.n then return end
+    local v = b.low + k
+    if b.op == 20 then seqSend(20, v)
+    else                -- the others go one at a time
+        local by = v - seq[b.op]
+        for n = 1, math.abs(by) do seqSend(b.op, by > 0 and 65 or 63) end
+    end
+    seq[b.op] = v
+    if b.op == 23 or b.op == 28 then
+        for i = 1, 8 do seq[i] = snapped(seq[40 + i]) end
+    end
+    closeList()
+    if b.op == 22 or b.op >= 27 then
+        for i = 1, 8 do column[i]:repaint() end
+    end
+end)
+
+local corners = { 27, 28, 21, 23 }     -- controls 47-50: top left, top right, bottom left, right
+for k, op in ipairs(corners) do
+    local pot = controls.get(46 + k)
+    pot:setBounds({ k % 2 == 1 and 0 or 1014, k <= 2 and 4 or 370, 10, 10 })
+    pot:setPaintCallback(function() end)
+    local left = 0
+    pot:setPotCallback(function(control, event)
+        left = left + math.floor(event.delta)
+        while left >= 8 do left = left - 8; seqSend(op, 65) end      -- eight knob steps a click
+        while left <= -8 do left = left + 8; seqSend(op, 63) end
+    end)
+end
+
+local function seqTold(cc, value)
+    local was = seq[cc]
+    if was == value then return end
+    seq[cc], heard = value, true
+    if menu then return end
+    local col = nil
+    if cc >= 1 and cc <= 8 then col = column[cc]
+    elseif cc >= 11 and cc <= 18 then col = column[cc - 10]
+    elseif cc == 26 then
+        if not picking then
+            if column[was] then column[was]:repaint() end
+            if column[value] then column[value]:repaint() end
+        end
+    elseif cc >= 20 and cc <= 28 then
+        repaintSides()
+        if picking then picker:repaint()
+        elseif cc == 22 or cc >= 27 then
+            for i = 1, 8 do column[i]:repaint() end
+        end
+    end
+    if col and not picking then col:repaint() end
+end
+
 -- the lower bar: a button for each page, and the rest opens the main menu (a
 -- swipe cannot start on the pads)
-local PAGES = { "NOODLES", "GRID", "ARC", "CC", "XY" }
-local BUTTON = 150
+local PAGES = { "NOODLES", "GRID", "ARC", "CC", "XY", "SEQ" }
+local SEQ_PAGE = 6
+local BUTTON = 136
 local MENU = #PAGES * BUTTON
 local bars = { controls.get(ROWS + 10), controls.get(ROWS + 1), controls.get(ROWS + 6),
-               controls.get(36), controls.get(37) }
+               controls.get(36), controls.get(37), controls.get(51) }
 for i = 1, #PAGES do bars[i]:setBounds({ 0, 4 + TOP, COLS * CELL, BAR }) end
 
 for page, bar in ipairs(bars) do
@@ -738,7 +1014,11 @@ for page, bar in ipairs(bars) do
                 commands.run("openMenu")
             else
                 control:repaint()
-                if what ~= page then pages.display(what) end
+                if page == SEQ_PAGE and seqClose then seqClose() end
+                if what ~= page then
+                    if what == SEQ_PAGE then seqSend(30, 1) elseif page == SEQ_PAGE then seqSend(30, 0) end
+                    pages.display(what)
+                end
             end
         end
     end)
@@ -772,6 +1052,7 @@ end
 
 -- names from Noodles: CC number = pad, 0 empties it, then one letter at a time
 function midi.onControlChange(midiInput, channel, pad, value)
+    if channel == SEQ then seqTold(pad, value) return end
     if channel == DATA then told(pad, value) return end
     if channel == TEXT then spell(pad, value) return end
     if channel == ARC_A then show(pad, value) return end

@@ -9,6 +9,10 @@
 -- it picks its own knobs
 -- and X/Y slots, nothing
 -- to set up
+--
+-- SEQ: press RUN with "to"
+-- on Script to hear it, then
+-- press RUN again to stop
 
 engine.name = "PolyPerc"
 
@@ -18,10 +22,12 @@ local held = {}
 local ring = {1, 1, 1, 1}
 local last = "touch something on the Electra"
 local volume, clock_id
+local note_at          -- the beat of the sequencer's last note
 
 local ITEMS = {
   {"grid", "GRID pad"}, {"arc", "ARC turn"}, {"enc", "E1-E3"}, {"key", "K2 K3"},
   {"knob", "CC knobs"}, {"xy", "XY pad"}, {"vol", "volume"}, {"mute", "mute"},
+  {"seq", "SEQ run"}, {"stop", "SEQ stop"},
 }
 local KNOBS = {"cutoff", "release", "gain", "pw", "five", "six", "seven", "eight"}
 
@@ -85,6 +91,14 @@ function init()
     lights()
   end
 
+  -- the sequencer's notes come in as from a keyboard on MIDI port 1
+  midi.connect(1).event = function(d)
+    if d[1] & 0xf0 ~= 0x90 or d[3] == 0 then return end
+    note_at = clock.get_beats()
+    got("seq", "SEQ note " .. d[2])
+    engine.hz(440 * 2 ^ ((d[2] - 69) / 12))
+  end
+
   volume = params:get_raw("output_level")
   local muted_from
   clock_id = clock.run(function()
@@ -96,6 +110,11 @@ function init()
         elseif volume == 0 and muted_from then got("mute", "mute and back")
         else got("vol", "volume moved") end
         volume = now
+      end
+      -- quiet for longer than the longest step: it was stopped
+      if note_at and clock.get_beats() - note_at > 5 then
+        note_at = nil
+        got("stop", "SEQ stopped")
       end
       lights()
       redraw()
@@ -115,7 +134,7 @@ function redraw()
   screen.clear()
   local count = 0
   for i, item in ipairs(ITEMS) do
-    local x, y = (i - 1) // 4 * 66, 8 + (i - 1) % 4 * 11
+    local x, y = (i - 1) // 5 * 66, 7 + (i - 1) % 5 * 9
     local ok = seen[item[1]]
     if ok then count = count + 1 end
     screen.level(ok and 15 or 4)
